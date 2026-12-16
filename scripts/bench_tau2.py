@@ -3,8 +3,9 @@
 Downloads the published trajectories (airline and retail, four agent models,
 user simulator gpt-4.1, 4 trials each) and the domain policies at a pinned
 tau2-bench commit, runs argtrace on every simulation (policy text supplied as
-system context, since the results files do not contain the agent prompt) and
-prints a Markdown table plus examples.
+system context, since the results files do not contain the agent prompt;
+the scratch-pad ``calculate`` tool is skipped) and prints a Markdown table plus
+examples.
 
     python scripts/bench_tau2.py [--cache .tau2-cache] [--json bench.json]
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -54,7 +56,9 @@ def main() -> int:
     for d in DOMAINS:
         # The agent's policy is part of its system prompt but not of the results file.
         policy = fetch(f"domains/{d}/policy.md", Path(a.cache), RAW).read_text(encoding="utf-8")
-        opts = Options(context=policy)
+        # `calculate` is a scratch-pad tool: its inputs are the agent's own
+        # intermediate arithmetic, not identifiers or amounts sent to the system.
+        opts = Options(context=policy, skip_tools=re.compile(r"^calculate$"))
         summaries = []
         for label, pat in MODELS.items():
             path = fetch(pat.format(d=d) + SUFFIX, Path(a.cache))
