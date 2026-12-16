@@ -1,0 +1,22 @@
+name: Benchmark (tau2-bench)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "scripts/bench_tau2.py", ".github/workflows/benchmark.yml"]
+
+jobs:
+  tau2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Run argtrace on published tau2-bench trajectories
+        run: python scripts/bench_tau2.py --json bench.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tau2-benchmark
+          path: bench.json

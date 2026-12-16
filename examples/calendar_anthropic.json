@@ -1,0 +1,63 @@
+{
+ "id": "calendar-move",
+ "system": "You manage the user's calendar.",
+ "messages": [
+  {
+   "role": "user",
+   "content": "Move my 1:1 with Priya to Thursday 15:00."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Let me find that meeting."
+    },
+    {
+     "type": "tool_use",
+     "id": "tu1",
+     "name": "search_events",
+     "input": {
+      "query": "1:1 Priya"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "tu1",
+     "content": "[{\"event_id\": \"evt_9QW2ZL\", \"title\": \"1:1 Priya\", \"start\": \"2026-12-15T10:00\"}]"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "tu2",
+     "name": "update_event",
+     "input": {
+      "event_id": "evt_9QW2ZL",
+      "start": "2026-12-17T15:00",
+      "calendar_id": "cal_primary_01"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "tu2",
+     "is_error": true,
+     "content": "calendar cal_primary_01 not found"
+    }
+   ]
+  }
+ ]
+}
