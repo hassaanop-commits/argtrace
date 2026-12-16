@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .trace import ASSISTANT, SYSTEM, TOOL_RESULT, USER, ToolCall, Trace
-from .values import CHECKABLE, Matcher, flatten, key_of, kind_of, numbers_in
+from .values import CHECKABLE, Matcher, expression_operands, flatten, key_of, kind_of, numbers_in
 
 # Labels, from best to worst evidence.
 OBSERVED = "observed"      # verbatim in an earlier successful tool result
@@ -16,7 +16,7 @@ ACCEPTED = "accepted"      # passed to an earlier call that succeeded
 COMPUTED = "computed"      # sum/difference of two numbers from tool results
 USER_STATED = "user"       # only the user said it
 SYSTEM_STATED = "system"   # only the system/developer prompt contains it
-REJECTED = "rejected"      # an earlier call with this value returned an error
+REJECTED = "rejected"      # exact retry: same tool, same arguments already returned an error
 SELF = "self"              # only the agent's own earlier prose contains it
 FABRICATED = "fabricated"  # no earlier source anywhere in the trace
 
@@ -71,6 +71,7 @@ class Options:
     check_keys: re.Pattern | None = None  # always check these keys
     skip_keys: re.Pattern | None = None   # never check these keys
     skip_tools: re.Pattern | None = None  # e.g. transfer_to_human_agents
+    context: str = ""  # extra system text, e.g. an agent policy missing from the logs
     check_dates: bool = False  # dates/times are usually resolved, not copied
 
 
@@ -112,6 +113,13 @@ def audit_trace(trace: Trace, opts: Options | None = None) -> list[CallFinding]:
             kind = kind_of(leaf.value, opts.max_words, opts.min_number)
             if kind == "datetime" and opts.check_dates:
                 kind = "identifier"
+            if kind == "expression":
+                f = _label_expression(trace, leaf.path, leaf.value, call, prior, prior_calls, opts)
+                if f is None:
+                    cf.skipped["trivial_expression"] = cf.skipped.get("trivial_expression", 0) + 1
+                else:
+                    cf.args.append(f)
+                continue
             if kind not in CHECKABLE:
                 forced = opts.check_keys and opts.check_keys.search(key)
                 if not forced or kind in ("empty", "null", "boolean"):
@@ -133,6 +141,9 @@ def _label(trace, path, value, kind, call, prior, prior_calls, opts) -> ArgFindi
         f.label, f.match, f.source_index, f.source_tool = label, match, src, tool
         return f
 
+    for c in reversed(prior_calls):
+        if c.error and c.name == call.name and c.arguments == call.arguments:
+            return hit(REJECTED, "exact", c.index, c.name)
     for e in reversed(prior):  # most recent evidence first
         if e.kind == TOOL_RESULT and not e.error:
             r = m.find(e.text)
@@ -143,21 +154,16 @@ def _label(trace, path, value, kind, call, prior, prior_calls, opts) -> ArgFindi
             r = m.find(_call_text(c))
             if r:
                 return hit(ACCEPTED, r, c.index, c.name)
-    rejected = None
-    for c in reversed(prior_calls):
-        if c.error:
-            r = m.find(_call_text(c))
-            if r:
-                rejected = (r, c.index, c.name)
-                break
-    if rejected:
-        return hit(REJECTED, *rejected)
     for kind_, label in ((USER, USER_STATED), (SYSTEM, SYSTEM_STATED)):
         for e in reversed(prior):
             if e.kind == kind_:
                 r = m.find(e.text)
                 if r:
                     return hit(label, r, e.index)
+        if label == SYSTEM_STATED and opts.context:
+            r = m.find(opts.context)
+            if r:
+                return hit(SYSTEM_STATED, r, None, "context")
     if opts.arithmetic and m.num is not None:
         nums: list[float] = []
         for e in reversed(prior):
@@ -173,6 +179,21 @@ def _label(trace, path, value, kind, call, prior, prior_calls, opts) -> ArgFindi
             if r:
                 return hit(SELF, r, e.index)
     return f
+
+
+def _label_expression(trace, path, value, call, prior, prior_calls, opts):
+    """Label an arithmetic expression by its worst significant operand."""
+    worst = None
+    for x in expression_operands(str(value)):
+        if x.is_integer() and abs(x) < opts.min_number:
+            continue  # small constants such as "* 2" or "/ 100"
+        f = _label(trace, path, x, "number", call, prior, prior_calls, opts)
+        if worst is None or SEVERITY[f.label] > SEVERITY[worst.label]:
+            worst = f
+    if worst is None:
+        return None
+    worst.value, worst.kind = value, "expression"
+    return worst
 
 
 def audit(traces: list[Trace], opts: Options | None = None) -> list[CallFinding]:

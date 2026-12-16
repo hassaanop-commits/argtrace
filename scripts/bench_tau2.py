@@ -1,8 +1,10 @@
 """Reproduce the README benchmark on the public tau2-bench results.
 
 Downloads the published trajectories (airline and retail, four agent models,
-user simulator gpt-4.1, 4 trials each) at a pinned tau2-bench commit, runs
-argtrace on every simulation and prints a Markdown table plus examples.
+user simulator gpt-4.1, 4 trials each) and the domain policies at a pinned
+tau2-bench commit, runs argtrace on every simulation (policy text supplied as
+system context, since the results files do not contain the agent prompt) and
+prints a Markdown table plus examples.
 
     python scripts/bench_tau2.py [--cache .tau2-cache] [--json bench.json]
 """
@@ -21,7 +23,8 @@ from argtrace import Options, audit, load_traces, summarize  # noqa: E402
 from argtrace.report import render_markdown  # noqa: E402
 
 COMMIT = "989d3285ae669e49503324bdb9981bf14fccedeb"
-BASE = f"https://raw.githubusercontent.com/sierra-research/tau2-bench/{COMMIT}/data/tau2/results/final/"
+RAW = f"https://raw.githubusercontent.com/sierra-research/tau2-bench/{COMMIT}/data/tau2/"
+BASE = RAW + "results/final/"
 MODELS = {
     "claude-3-7-sonnet": "claude-3-7-sonnet-20250219_{d}_default",
     "gpt-4.1": "gpt-4.1-2025-04-14_{d}_default",
@@ -32,12 +35,12 @@ DOMAINS = ["airline", "retail"]
 SUFFIX = "_gpt-4.1-2025-04-14_4trials.json"
 
 
-def fetch(name: str, cache: Path) -> Path:
+def fetch(name: str, cache: Path, base: str = BASE) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
-    dest = cache / name
+    dest = cache / name.replace("/", "_")
     if not dest.exists():
         print(f"downloading {name}", file=sys.stderr)
-        urllib.request.urlretrieve(BASE + name, dest)
+        urllib.request.urlretrieve(base + name, dest)
     return dest
 
 
@@ -47,9 +50,11 @@ def main() -> int:
     ap.add_argument("--json")
     ap.add_argument("--examples", type=int, default=8)
     a = ap.parse_args()
-    opts = Options()
     out = {}
     for d in DOMAINS:
+        # The agent's policy is part of its system prompt but not of the results file.
+        policy = fetch(f"domains/{d}/policy.md", Path(a.cache), RAW).read_text(encoding="utf-8")
+        opts = Options(context=policy)
         summaries = []
         for label, pat in MODELS.items():
             path = fetch(pat.format(d=d) + SUFFIX, Path(a.cache))

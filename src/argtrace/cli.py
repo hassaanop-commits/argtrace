@@ -24,6 +24,7 @@ def _opts(a: argparse.Namespace) -> Options:
         skip_keys=re.compile(a.skip_keys) if a.skip_keys else None,
         skip_tools=re.compile(a.skip_tools) if a.skip_tools else None,
         check_dates=a.check_dates,
+        context="\n".join(Path(f).read_text(encoding="utf-8") for f in (a.context_file or [])),
     )
 
 
@@ -38,6 +39,8 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--check-keys", metavar="REGEX", help="always check argument keys matching REGEX")
     p.add_argument("--skip-keys", metavar="REGEX", help="never check argument keys matching REGEX")
     p.add_argument("--skip-tools", metavar="REGEX", help="ignore calls to tools matching REGEX")
+    p.add_argument("--context-file", metavar="PATH", action="append",
+                   help="text the agent saw but the log omits (system prompt, policy); counts as 'system'")
     p.add_argument("--check-dates", action="store_true",
                    help="also check ISO dates and times (off: they are usually resolved, not copied)")
     p.add_argument("--error-regex", metavar="REGEX",

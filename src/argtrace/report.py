@@ -137,8 +137,9 @@ def render_text(summaries: list[Summary]) -> str:
         lines.append(f"traces with an ungrounded argument: {s.traces_ungrounded}/{s.traces}")
         if "mean_reward" in d:
             mr = d["mean_reward"]
-            lines.append(f"mean reward: with ungrounded {mr['traces_with_ungrounded']}  "
-                         f"without {mr['traces_without']}")
+            fmt = lambda x: "n/a" if x is None else f"{x:.3f}"  # noqa: E731
+            lines.append(f"mean reward: traces with an ungrounded argument "
+                         f"{fmt(mr['traces_with_ungrounded'])}, without {fmt(mr['traces_without'])}")
         if d["hotspots"]:
             lines.append("hotspots: " + ", ".join(f"{h['tool']}.{h['key']} ({h['n']})"
                                                   for h in d["hotspots"][:5]))
@@ -151,9 +152,9 @@ def render_text(summaries: list[Summary]) -> str:
 
 
 def render_markdown(summaries: list[Summary]) -> str:
-    head = ("| input | traces | args checked | observed | accepted | computed | user | "
+    head = ("| input | traces | args checked | observed | accepted | computed | user | system | "
             "rejected | self | fabricated | error rate: grounded | unverified | ungrounded |")
-    sep = "|" + "---|" * 13
+    sep = "|" + "---|" * 14
     rows = [head, sep]
     for s in summaries:
         d = s.to_dict()
@@ -162,7 +163,8 @@ def render_markdown(summaries: list[Summary]) -> str:
         rows.append(
             f"| {s.name} | {s.traces} | {s.args_checked} | "
             + " | ".join(_fmt_pct(L[k]["share"]) for k in
-                         ("observed", "accepted", "computed", "user", "rejected", "self", "fabricated"))
+                         ("observed", "accepted", "computed", "user", "system", "rejected", "self",
+                          "fabricated"))
             + " | " + " | ".join(
                 f"{_fmt_pct(e[g]['rate'])} ({e[g]['errors']}/{e[g]['calls']})"
                 for g in ("grounded", "unverified", "ungrounded")) + " |")

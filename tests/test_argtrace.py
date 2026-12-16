@@ -177,10 +177,52 @@ def test_cli_explain_and_markdown(capsys):
     text = capsys.readouterr().out
     assert "observed   order_id = '#W6729841'" in text
     assert main(["audit", str(EX / "calendar_anthropic.json"), "--markdown"]) == 0
-    assert "| calendar_anthropic | 1 | 3 |" in capsys.readouterr().out
+    assert "| calendar_anthropic | 1 | 3 | 33.3% |" in capsys.readouterr().out
 
 
 def test_module_entrypoint():
     r = subprocess.run([sys.executable, "-m", "argtrace", "--version"], capture_output=True, text=True,
                        env={"PYTHONPATH": str(EX.parent / "src")})
     assert r.returncode == 0 and r.stdout.startswith("argtrace ")
+
+
+def test_expression_operands_and_exact_retry():
+    msgs = [
+        {"role": "assistant", "content": None, "tool_calls": [oa_call("a", "get_price", {"sku": "S-1001"})]},
+        {"role": "tool", "tool_call_id": "a", "content": '{"price": 402.0, "tax": 30.15}'},
+        {"role": "assistant", "content": None, "tool_calls": [
+            oa_call("b", "calculate", {"expression": "402 + 30.15"}),
+            oa_call("c", "calculate", {"expression": "402 + 519"}),
+            oa_call("d", "calculate", {"expression": "2 * 3"})]},
+        {"role": "tool", "tool_call_id": "b", "content": "432.15"},
+        {"role": "tool", "tool_call_id": "c", "content": "921"},
+        {"role": "tool", "tool_call_id": "d", "content": "6"},
+        {"role": "assistant", "content": None, "tool_calls": [oa_call("e", "lookup", {"zip": "98186"})]},
+        {"role": "tool", "tool_call_id": "e", "content": "Error: not found"},
+        {"role": "assistant", "content": None, "tool_calls": [oa_call("f", "lookup", {"zip": "98186"})]},
+    ]
+    cfs = audit_trace(parse_messages(msgs, "t"))
+    by = {(c.call_index, c.tool): c for c in cfs}
+    calc = [c for c in cfs if c.tool == "calculate"]
+    assert calc[0].args[0].label == OBSERVED and calc[0].args[0].kind == "expression"
+    assert calc[1].args[0].label == FABRICATED  # 519 has no source
+    assert calc[2].args == [] and calc[2].skipped == {"trivial_expression": 1}
+    look = [c for c in cfs if c.tool == "lookup"]
+    assert look[0].args[0].label == FABRICATED
+    assert look[1].args[0].label == REJECTED
+
+
+def test_context_counts_as_system():
+    msgs = [{"role": "assistant", "content": None,
+             "tool_calls": [oa_call("a", "send_certificate", {"amount": 150})]}]
+    tr = parse_messages(msgs, "t")
+    assert labels(tr)[("send_certificate", "amount")] == FABRICATED
+    got = audit_trace(tr, Options(context="Offer a $150 certificate."))[0].args[0]
+    assert got.label == SYSTEM_STATED and got.source_tool == "context"
+
+
+def test_cli_context_file(tmp_path, capsys):
+    ctx = tmp_path / "policy.md"
+    ctx.write_text("Calendars: cal_primary_01 is the default.")
+    main(["audit", str(EX / "calendar_anthropic.json"), "--context-file", str(ctx)])
+    assert "system 1" in capsys.readouterr().out

@@ -12,6 +12,7 @@ NUM_TOKEN_RE = re.compile(r"(?<![\w.])[-+]?\$?\d[\d,]*(?:\.\d+)?(?![\w])")
 DATETIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$"
     r"|^\d{1,2}:\d{2}(:\d{2})?$")
+EXPR_RE = re.compile(r"^[\d\s.,+\-*/()%]+$")
 PHONE_RUN_RE = re.compile(r"\+?\(?\d[\d\s().-]{5,}\d")
 
 
@@ -42,7 +43,8 @@ def kind_of(value: Any, max_words: int = 3, min_number: float = 100.0) -> str:
     """Classify a leaf.
 
     Returns one of: ``email``, ``url``, ``identifier``, ``phrase``, ``number``
-    (checkable) or ``datetime``, ``empty``, ``free_text``, ``word``, ``small_number``,
+    (checkable), ``expression`` (arithmetic; operands checked one by one) or
+    ``datetime``, ``empty``, ``free_text``, ``word``, ``small_number``,
     ``boolean``, ``null`` (not checked).
     """
     if value is None:
@@ -62,6 +64,8 @@ def kind_of(value: Any, max_words: int = 3, min_number: float = 100.0) -> str:
         return "url"
     if DATETIME_RE.match(s):
         return "datetime"
+    if EXPR_RE.match(s) and re.search(r"\d\s*[+*/%]\s*\(?\d|\d\s+-\s*\(?\d|\d-\(", s):
+        return "expression"
     words = s.split()
     if len(words) > max_words:
         return "free_text"
@@ -75,6 +79,11 @@ def kind_of(value: Any, max_words: int = 3, min_number: float = 100.0) -> str:
 
 
 CHECKABLE = {"email", "url", "identifier", "phrase", "number"}
+
+
+def expression_operands(s: str) -> list[float]:
+    """Numeric operands of an arithmetic expression such as ``'402 + 306'``."""
+    return [float(x) for x in re.findall(r"\d+(?:\.\d+)?", s)]
 
 
 def _boundary_pattern(s: str) -> re.Pattern:
