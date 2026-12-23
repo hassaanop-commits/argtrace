@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .provenance import GROUNDED, LABELS, UNGROUNDED, UNVERIFIED, CallFinding
+from .provenance import (FABRICATED, GROUNDED, LABELS, SELF, UNGROUNDED, UNVERIFIED,
+                         CallFinding)
 from .trace import Trace
 from .values import key_of
 
@@ -42,6 +43,7 @@ class Summary:
     reward_without: list = field(default_factory=list)
     hotspots: Counter = field(default_factory=Counter)
     examples: list = field(default_factory=list)
+    invented: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         def pct(c: Counter, total: int) -> dict:
@@ -68,6 +70,7 @@ class Summary:
                 for k in LABELS if self.calls_by_worst[k]},
             "traces_with_ungrounded": self.traces_ungrounded,
             "hotspots": [{"tool": t, "key": k, "n": n} for (t, k), n in self.hotspots.most_common(10)],
+            "invented_values": self.invented,
             "examples": self.examples,
         }
         if self.reward_with or self.reward_without:
@@ -82,9 +85,48 @@ def _mean(xs: list) -> float | None:
     return round(sum(xs) / len(xs), 4) if xs else None
 
 
+def _value_key(value) -> str:
+    if isinstance(value, (int, float)):
+        return f"{value:.12g}"
+    return str(value).strip().lstrip("#").casefold()
+
+
+def group_invented(findings: list[CallFinding]) -> list[dict]:
+    """Group ungrounded arguments by value within each trace, most reused first.
+
+    Only values labelled ``self`` or ``fabricated`` at least once are kept: an exact
+    retry is ``rejected`` even when its value was observed or came from the user.
+    """
+    groups: dict[tuple[str, str], list] = defaultdict(list)
+    for cf in findings:
+        seen = set()
+        for a in cf.args:
+            key = _value_key(a.value)
+            if a.label in UNGROUNDED:
+                groups[(cf.trace_id, key)].append((cf, a, key not in seen))
+                seen.add(key)
+    out = []
+    for (trace_id, _), hits in groups.items():
+        labels = Counter(a.label for _, a, _ in hits)
+        if not (labels[SELF] or labels[FABRICATED]):
+            continue
+        calls = [cf for cf, _, first in hits if first]
+        out.append({
+            "trace_id": trace_id,
+            "value": hits[0][1].value,
+            "calls": len(calls),
+            "errors": sum(cf.error is True for cf in calls),
+            "first_call_index": calls[0].call_index,
+            "call_indexes": [cf.call_index for cf in calls],
+            "args": sorted({f"{a.tool}.{key_of(a.path)}" for _, a, _ in hits}),
+            "labels": dict(labels),
+        })
+    return sorted(out, key=lambda g: -g["calls"])
+
+
 def summarize(name: str, traces: list[Trace], findings: list[CallFinding],
               max_examples: int = 10) -> Summary:
-    s = Summary(name, traces=len(traces))
+    s = Summary(name, traces=len(traces), invented=group_invented(findings))
     by_trace: dict[str, list[CallFinding]] = defaultdict(list)
     for cf in findings:
         by_trace[cf.trace_id].append(cf)
@@ -143,6 +185,12 @@ def render_text(summaries: list[Summary]) -> str:
         if d["hotspots"]:
             lines.append("hotspots: " + ", ".join(f"{h['tool']}.{h['key']} ({h['n']})"
                                                   for h in d["hotspots"][:5]))
+        if s.invented:
+            lines.append(f"invented values: {len(s.invented)} (one root cause each)")
+            for g in s.invented[:5]:
+                lines.append(f"  {g['value']!r} in {g['trace_id']}: {g['calls']} call(s), "
+                             f"{g['errors']} failed, first at #{g['first_call_index']} "
+                             f"({', '.join(g['args'])})")
         for ex in s.examples:
             err = {True: "error", False: "ok", None: "no result"}[ex["call_error"]]
             lines.append(f"  [{ex['label']}] {ex['trace_id']} #{ex['call_index']} "
