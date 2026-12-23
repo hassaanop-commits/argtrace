@@ -226,3 +226,44 @@ def test_cli_context_file(tmp_path, capsys):
     ctx.write_text("Calendars: cal_primary_01 is the default.")
     main(["audit", str(EX / "calendar_anthropic.json"), "--context-file", str(ctx)])
     assert "system 1" in capsys.readouterr().out
+
+
+def _failing_calls(*calls):
+    msgs = [{"role": "user", "content": "refund order NW-20417"}]
+    for i, (name, args) in enumerate(calls):
+        msgs.append({"role": "assistant", "content": None, "tool_calls": [oa_call(str(i), name, args)]})
+        msgs.append({"role": "tool", "tool_call_id": str(i), "content": "Error: not found"})
+    return msgs
+
+
+def _invented(*traces):
+    return summarize("t", list(traces), audit(list(traces))).to_dict()["invented_values"]
+
+
+def test_invented_value_reuse_is_one_group():
+    tr = parse_messages(_failing_calls(
+        ("refund", {"payment_id": "pay_991827"}),
+        ("refund", {"payment_id": "pay_991827"}),                       # exact retry
+        ("refund", {"payment_id": "#PAY_991827", "note_id": "N-7781"}),  # other argument changed
+        ("get_payment", {"payment_id": "pay_991827"}),                  # other tool
+    ), "t")
+    first, second = _invented(tr)
+    assert first["value"] == "pay_991827"
+    assert (first["calls"], first["errors"]) == (4, 4)
+    assert first["labels"] == {"fabricated": 3, "rejected": 1}
+    assert first["args"] == ["get_payment.payment_id", "refund.payment_id"]
+    assert first["first_call_index"] == first["call_indexes"][0]
+    assert (second["value"], second["calls"]) == ("N-7781", 1)
+
+
+def test_retry_of_user_value_is_not_invented():
+    call = ("get_order", {"order_id": "NW-20417"})
+    tr = parse_messages(_failing_calls(call, call), "t")
+    assert audit_trace(tr)[1].args[0].label == REJECTED
+    assert _invented(tr) == []
+
+
+def test_invented_values_stay_separate_per_trace_and_count_calls_once():
+    msgs = _failing_calls(("move", {"from_id": "acc_5512", "to_id": "acc_5512"}))
+    got = _invented(parse_messages(msgs, "a"), parse_messages(msgs, "b"))
+    assert [(g["trace_id"], g["calls"]) for g in got] == [("a", 1), ("b", 1)]
