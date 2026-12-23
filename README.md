@@ -94,10 +94,15 @@ labels: observed 10 (55.6%)  computed 1 (5.6%)  user 4 (22.2%)  rejected 1 (5.6%
   calls whose worst arg is ungrounded     3   error rate 100.0%
 traces with an ungrounded argument: 3/4
 hotspots: create_refund.payment_id (1), get_order.order_id (1), escalate_ticket.ticket_id (1)
+invented values: 2 (one root cause each)
+  'pay_5521970' in fabricated-payment-id: 1 call(s), 1 failed, first at #4 (create_refund.payment_id)
+  'TCK-40912' in self-asserted-ticket: 1 call(s), 1 failed, first at #3 (escalate_ticket.ticket_id)
   [fabricated] fabricated-payment-id #4 create_refund(payment_id='pay_5521970') -> error
   [rejected] total-and-retry #4 get_order(order_id='20417') -> error
   [self] self-asserted-ticket #3 escalate_ticket(ticket_id='TCK-40912') -> error
 ```
+
+`invented values` groups `self` and `fabricated` arguments by value within a trace, so an ID the agent makes up once and then reuses (exact retry, another argument changed, or a different tool) is one entry with a call count. The JSON report lists them all under `invented_values`. The labels and error rates still count every call.
 
 Explain one trace, argument by argument (event numbers index the parsed trace):
 
